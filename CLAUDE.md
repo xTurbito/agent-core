@@ -123,8 +123,15 @@ listo para canales que si firman (Meta/Shopify).
 
 ## Estado y roadmap
 
-Base congelada en v0.1.0 — el trabajo de features nuevas va en los forks de
-cliente, no aqui. Pendientes y su prioridad: `docs/plan_de_trabajo.md`.
+Base congelada en v0.1.0, con UNA excepcion: el motor de config del agente
+(descongelado el 2026-12-02 por decision de Miguel). Motivo: Jisa, BEA/TheBrow y
+Volt/Bicimoto resolvian la config cada uno a su modo (documento en el agente,
+tablas de la Agenda, documento validado en C#), con dos validadores del mismo
+esquema que se desalinean. El motor (borrador por seccion, versiones snapshot,
+vista previa, chat de prueba) vive en `core/` y cada fork solo registra sus
+secciones. Contrato: `docs/contrato-panel-config.md`. Cualquier otra feature
+nueva sigue yendo en los forks de cliente, no aqui. Pendientes y su prioridad:
+`docs/plan_de_trabajo.md`.
 Deuda tecnica deliberada (pool de BD, logging, cola, summarization de
 historial): documentada al final de `docs/arquitectura.md`, congelada hasta que
 el primer piloto este en produccion.
