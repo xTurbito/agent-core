@@ -60,6 +60,8 @@ class SeccionBase(BaseModel):
 
 
 class SeccionDesconocida(LookupError):
+    """La seccion pedida no esta registrada en este fork."""
+
     def __init__(self, nombre: str) -> None:
         super().__init__(f"La seccion {nombre!r} no existe.")
         self.nombre = nombre
@@ -67,6 +69,8 @@ class SeccionDesconocida(LookupError):
 
 @dataclass(frozen=True)
 class DefinicionSeccion:
+    """Lo que el fork registro de una seccion."""
+
     nombre: str
     modelo: type[SeccionBase]
     titulo: str
@@ -82,6 +86,18 @@ class RegistroSecciones:
     def registrar(
         self, nombre: str, modelo: type[SeccionBase], *, titulo: str, default: dict[str, Any]
     ) -> None:
+        """Registra una seccion del fork.
+
+        Args:
+            nombre: Nombre estable (`^[a-z][a-z0-9_]*$`); va en URLs y en la BD.
+            modelo: Modelo Pydantic que hereda de SeccionBase.
+            titulo: Nombre para la persona en el panel.
+            default: Contenido que usa el bot mientras la seccion no se publique.
+
+        Raises:
+            ValueError: Nombre invalido o repetido, modelo que no hereda de SeccionBase o
+                default que no valida.
+        """
         if not _NOMBRE_SECCION.match(nombre):
             raise ValueError(f"Nombre de seccion invalido: {nombre!r}")
         if nombre in self._secciones:
@@ -95,20 +111,32 @@ class RegistroSecciones:
         self._secciones[nombre] = DefinicionSeccion(nombre, modelo, titulo, default)
 
     def obtener(self, nombre: str) -> DefinicionSeccion:
+        """La definicion de una seccion.
+
+        Raises:
+            SeccionDesconocida: Si no esta registrada.
+        """
         try:
             return self._secciones[nombre]
         except KeyError:
             raise SeccionDesconocida(nombre) from None
 
     def nombres(self) -> tuple[str, ...]:
+        """Los nombres en el orden en que se registraron."""
         # Los dict conservan el orden de insercion: es el orden en que se registraron.
         return tuple(self._secciones)
 
     def validar(self, nombre: str, contenido: dict[str, Any]) -> SeccionBase:
+        """Valida contenido con el modelo de la seccion.
+
+        Raises:
+            SeccionDesconocida: Si no esta registrada.
+            pydantic.ValidationError: Si el contenido no es valido.
+        """
         return self.obtener(nombre).modelo.model_validate(contenido)
 
     def describir(self) -> list[dict[str, Any]]:
-        # Lo que el panel necesita para pintar un editor sin conocer el fork.
+        """Lo que el panel necesita para pintar un editor sin conocer el fork."""
         return [
             {
                 "nombre": d.nombre,
@@ -121,13 +149,13 @@ class RegistroSecciones:
 
 
 def canonico(contenido: Any) -> str:
-    # Forma canonica: claves ordenadas y sin espacios. Postgres reescribe el jsonb
-    # (reordena claves), asi que la huella se calcula sobre esto, nunca sobre el texto
-    # tal como volvio de la base.
+    """Forma canonica de un contenido: claves ordenadas, sin espacios, sin escapar acentos."""
+    # Postgres reescribe el jsonb (reordena claves), asi que la huella se calcula sobre
+    # esto, nunca sobre el texto tal como volvio de la base.
     return json.dumps(contenido, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def huella(contenido: Any) -> str:
-    # SHA-256 de la forma canonica: mismo contenido, misma huella. Sirve igual para una
-    # seccion que para el snapshot completo ({nombre: contenido}).
+    """SHA-256 de la forma canonica: mismo contenido, misma huella."""
+    # Sirve igual para una seccion que para el snapshot completo ({nombre: contenido}).
     return hashlib.sha256(canonico(contenido).encode("utf-8")).hexdigest()

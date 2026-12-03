@@ -161,6 +161,8 @@ def conectar_postgres() -> Iterator[Connection]:
 
 
 class GuardarBorrador(BaseModel):
+    """Cuerpo de PUT /borrador/{seccion}."""
+
     # El contenido llega como dict y lo valida el almacen con el modelo de la seccion, para
     # que lo invalido responda CONTENIDO_INVALIDO con la seccion, no un 422 generico.
     contenido: dict[str, Any]
@@ -168,20 +170,28 @@ class GuardarBorrador(BaseModel):
 
 
 class ConRevision(BaseModel):
+    """Cuerpo de descartar y rebase: la revision que el panel tenia."""
+
     revision_base: int
 
 
 class Publicar(BaseModel):
+    """Cuerpo de POST /secciones/{seccion}/publicar."""
+
     revision: int
     nota: str | None = Field(default=None, max_length=MAX_NOTA)
 
 
 class Revertir(BaseModel):
+    """Cuerpo de POST /versiones/{numero}/revertir."""
+
     version_base: int
     nota: str | None = Field(default=None, max_length=MAX_NOTA)
 
 
 class ChatPeticion(BaseModel):
+    """Cuerpo de POST /chat."""
+
     session_id: str = Field(max_length=100)
     mensaje: str = Field(min_length=1, max_length=settings.max_message_length)
     borradores: list[str] | None = None

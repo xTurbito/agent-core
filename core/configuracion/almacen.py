@@ -45,6 +45,13 @@ _COLUMNAS_VERSION = (
 
 
 class ConfigRechazada(Exception):
+    """Rechazo del motor con un codigo estable del contrato.
+
+    Attributes:
+        codigo: Codigo del contrato (por ejemplo BORRADOR_DESACTUALIZADO).
+        seccion: Seccion involucrada, si aplica.
+    """
+
     def __init__(self, mensaje: str, codigo: str, seccion: str | None = None) -> None:
         super().__init__(mensaje)
         self.codigo = codigo
@@ -61,6 +68,8 @@ class Autor:
 
 @dataclass(frozen=True)
 class EstadoSeccion:
+    """Estado de una seccion para el panel: lo que se edita y contra que se compara."""
+
     nombre: str
     contenido: dict[str, Any]
     revision: int
@@ -74,12 +83,16 @@ class EstadoSeccion:
 
 @dataclass(frozen=True)
 class EstadoConfig:
+    """Estado de todas las secciones y la ultima version publicada."""
+
     ultima_version: int | None
     secciones: dict[str, EstadoSeccion]
 
 
 @dataclass(frozen=True)
 class Version:
+    """Una version publicada: el documento completo (todas las secciones)."""
+
     numero: int
     secciones: dict[str, dict[str, Any]]
     huella: str
@@ -102,6 +115,8 @@ class ConfigCargada:
 
 @dataclass(frozen=True, kw_only=True)
 class VersionImportada:
+    """Version que ya existia en otro almacen, para `importar_historial`."""
+
     numero: int
     secciones: dict[str, dict[str, Any]]
     publicada_en: datetime
@@ -126,6 +141,16 @@ _SIN_FILA = _FilaBorrador(None, 0, None, None, None)
 
 
 def ver_borrador(conn: Connection, registro: RegistroSecciones) -> EstadoConfig:
+    """Estado de todas las secciones registradas, en orden de registro.
+
+    Args:
+        conn: Conexion a la BD del agente.
+        registro: Secciones del fork.
+
+    Returns:
+        La ultima version y el estado de cada seccion (borrador, o lo publicado, o el
+        default si nunca se publico).
+    """
     ultima = _ultima(conn)
     filas = {
         f[0]: _fila(f[1:])
@@ -142,11 +167,17 @@ def ver_borrador(conn: Connection, registro: RegistroSecciones) -> EstadoConfig:
 
 
 def ver_seccion(conn: Connection, registro: RegistroSecciones, nombre: str) -> EstadoSeccion:
+    """Estado de una sola seccion.
+
+    Raises:
+        ConfigRechazada: SECCION_DESCONOCIDA si no esta registrada.
+    """
     definicion = _definicion(registro, nombre)
     return _estado(definicion, _leer_borrador(conn, nombre), _ultima(conn))
 
 
 def historial(conn: Connection) -> list[Version]:
+    """Todas las versiones, de la mas nueva a la mas vieja."""
     filas = conn.execute(
         f"SELECT {_COLUMNAS_VERSION} FROM {_VERSIONES} ORDER BY numero DESC"
     ).fetchall()
@@ -154,6 +185,11 @@ def historial(conn: Connection) -> list[Version]:
 
 
 def ver_version(conn: Connection, numero: int) -> Version:
+    """Una version por numero.
+
+    Raises:
+        ConfigRechazada: NO_ENCONTRADA si no existe.
+    """
     fila = conn.execute(
         f"SELECT {_COLUMNAS_VERSION} FROM {_VERSIONES} WHERE numero = %s", (numero,)
     ).fetchone()
@@ -222,6 +258,22 @@ def guardar_borrador(
     revision_base: int,
     autor: Autor | None = None,
 ) -> EstadoSeccion:
+    """Guarda el borrador de una seccion con concurrencia optimista.
+
+    Args:
+        conn: Conexion a la BD del agente.
+        registro: Secciones del fork.
+        nombre: Seccion a guardar.
+        contenido: Contenido nuevo; se valida con el modelo de la seccion.
+        revision_base: Revision que el panel tenia; debe ser la actual.
+        autor: Quien guarda, segun el panel.
+
+    Returns:
+        El estado de la seccion con la revision nueva.
+
+    Raises:
+        ConfigRechazada: SECCION_DESCONOCIDA, CONTENIDO_INVALIDO o BORRADOR_DESACTUALIZADO.
+    """
     definicion = _definicion(registro, nombre)
     limpio = _validar(definicion, contenido, CONTENIDO_INVALIDO).model_dump(mode="json")
     with conn.transaction():
@@ -240,6 +292,11 @@ def descartar(
     revision_base: int,
     autor: Autor | None = None,
 ) -> EstadoSeccion:
+    """Tira el borrador de una seccion; vuelve a lo publicado y sube la revision.
+
+    Raises:
+        ConfigRechazada: SECCION_DESCONOCIDA o BORRADOR_DESACTUALIZADO.
+    """
     _definicion(registro, nombre)
     with conn.transaction():
         _exigir_revision(_leer_borrador(conn, nombre, bloquear=True), revision_base)
@@ -276,6 +333,27 @@ def publicar(
     nota: str | None = None,
     autor: Autor | None = None,
 ) -> Version:
+    """Publica una seccion: crea la version N+1 = la ultima con esta seccion reemplazada.
+
+    Se serializa con las demas publicaciones (lock de la tabla de versiones) y consume el
+    borrador. No es idempotente: quien llama no la reintenta.
+
+    Args:
+        conn: Conexion a la BD del agente.
+        registro: Secciones del fork.
+        nombre: Seccion a publicar.
+        revision: Revision actual del borrador.
+        nota: Nota visible en el historial.
+        autor: Quien publica, segun el panel.
+
+    Returns:
+        La version creada.
+
+    Raises:
+        ConfigRechazada: SECCION_DESCONOCIDA, BORRADOR_DESACTUALIZADO,
+            VERSION_DESACTUALIZADA (la seccion cambio desde que empezo el borrador),
+            CONTENIDO_INVALIDO o SIN_CAMBIOS.
+    """
     definicion = _definicion(registro, nombre)
     with conn.transaction():
         _bloquear_versiones(conn)

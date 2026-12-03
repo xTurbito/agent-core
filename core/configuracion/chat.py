@@ -66,13 +66,15 @@ class RunnerPrueba(Protocol):
 
     def responder(self, session_id: str, mensaje: str) -> str: ...
 
-    def get_conversation_messages(self, session_id: str) -> list: ...
+    def get_conversation_messages(self, session_id: str) -> list[Any]: ...
 
     def reset_thread(self, session_id: str) -> None: ...
 
 
 @dataclass(frozen=True)
 class RespuestaPrueba:
+    """Respuesta del chat de prueba y de donde salio la config."""
+
     respuesta: str
     version: int | None
     revisiones: dict[str, int]
@@ -152,6 +154,19 @@ class ChatPrueba:
     def responder(
         self, session_id: str, mensaje: str, borradores: Collection[str] | None
     ) -> RespuestaPrueba:
+        """Un turno del chat de prueba.
+
+        Args:
+            session_id: Sesion del panel (el hilo es `panel:<session_id>`).
+            mensaje: Lo que escribe quien prueba.
+            borradores: Secciones que entran con su borrador; None = todas.
+
+        Returns:
+            La respuesta, la version y revisiones aplicadas y las tools simuladas.
+
+        Raises:
+            ConfigRechazada: SECCION_DESCONOCIDA o LIMITE_SESIONES.
+        """
         runner = self._exigir_runner()
         pedidos = tuple(borradores) if borradores is not None else self._registro.nombres()
         for nombre in pedidos:
@@ -180,6 +195,7 @@ class ChatPrueba:
         )
 
     def reiniciar(self, session_id: str) -> None:
+        """Borra la conversacion de prueba de esa sesion."""
         runner = self._exigir_runner()
         hilo = f"{PREFIJO_SESION}{session_id}"
         with self._lock:

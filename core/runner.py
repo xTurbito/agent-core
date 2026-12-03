@@ -5,6 +5,7 @@ La app solo llama responder(session_id, mensaje) y recibe texto.
 """
 
 from threading import Lock
+from typing import Any
 
 from langgraph.errors import GraphRecursionError
 
@@ -39,7 +40,7 @@ def extract_text(content) -> str:
 
 
 class AgentRunner:
-    def __init__(self, agent):
+    def __init__(self, agent: Any) -> None:
         self._agent = agent
         self._locks: dict[str, Lock] = {}
         self._locks_guard = Lock()

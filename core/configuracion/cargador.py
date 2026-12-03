@@ -38,6 +38,16 @@ def por_defecto(registro: RegistroSecciones) -> ConfigCargada:
 def desde_postgres(
     url: str, registro: RegistroSecciones, borradores: Collection[str] = ()
 ) -> LeerConfig:
+    """Lector de la config: lo publicado mas los borradores de `borradores`.
+
+    Args:
+        url: URL de Postgres del agente.
+        registro: Secciones del fork.
+        borradores: Secciones que entran con su borrador (vacio para el bot).
+
+    Returns:
+        Funcion sin argumentos que abre una conexion y carga la config.
+    """
     def leer() -> ConfigCargada:
         with psycopg.connect(url, connect_timeout=3) as conn:
             return almacen.cargar(conn, registro, borradores)
@@ -51,6 +61,17 @@ def con_cache(
     ttl_segundos: float = TTL_SEGUNDOS,
     reloj: Callable[[], float] = time.monotonic,
 ) -> LeerConfig:
+    """Envuelve un lector con cache, ultima config buena y respaldo.
+
+    Args:
+        leer: Lector real (por ejemplo `desde_postgres`).
+        respaldo: Config que se usa si nunca hubo una lectura buena.
+        ttl_segundos: Cuanto dura una lectura (tambien una fallida).
+        reloj: Reloj monotono; inyectable para pruebas.
+
+    Returns:
+        Lector que nunca truena: ante una falla regresa la ultima buena.
+    """
     ultima = respaldo
     leida_en: float | None = None
 
