@@ -6,6 +6,7 @@ puede registrar manejadores de errores (eso es de la app), las rutas usan `_Ruta
 que convierte los rechazos dentro del propio router: el fork solo hace include_router.
 """
 
+import logging
 import secrets
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -29,11 +30,18 @@ from core.settings import settings
 
 Conectar = Callable[[], AbstractContextManager[Connection]]
 
+logger = logging.getLogger(__name__)
+
 NO_AUTORIZADO = "NO_AUTORIZADO"
 PANEL_NO_CONFIGURADO = "PANEL_NO_CONFIGURADO"
 PETICION_INVALIDA = "PETICION_INVALIDA"
+CUERPO_DEMASIADO_GRANDE = "CUERPO_DEMASIADO_GRANDE"
+BD_NO_DISPONIBLE = "BD_NO_DISPONIBLE"
+ERROR_INTERNO = "ERROR_INTERNO"
 
 MAX_NOTA = 500
+# Una seccion de config es texto de comportamiento: 64 KB sobra (mismo tope que tenia Volt).
+MAX_CUERPO_BYTES = 64 * 1024
 
 _ESTADO_HTTP = {
     almacen.BORRADOR_DESACTUALIZADO: 409,
@@ -68,6 +76,10 @@ class _RutaPanel(APIRoute):
         original = super().get_route_handler()
 
         async def manejador(request: Request) -> Response:
+            if await _cuerpo_excede(request):
+                return _rechazo(
+                    413, CUERPO_DEMASIADO_GRANDE, "La peticion pasa del tamano permitido (64 KB)."
+                )
             try:
                 return await original(request)
             except ConfigRechazada as exc:
@@ -76,8 +88,30 @@ class _RutaPanel(APIRoute):
                 return _rechazo(exc.status, exc.codigo, exc.mensaje)
             except RequestValidationError as exc:
                 return _rechazo(422, PETICION_INVALIDA, _resumen_validacion(exc))
+            except psycopg.DataError:
+                # Texto que Postgres no guarda (por ejemplo el caracter NUL): es del cliente.
+                return _rechazo(
+                    422, PETICION_INVALIDA, "La peticion lleva caracteres que no se pueden guardar."
+                )
+            except psycopg.Error as exc:
+                # Sin el detalle: el mensaje de psycopg puede traer host o usuario de la BD.
+                logger.error("PANEL: la BD no respondio (%s)", type(exc).__name__)
+                return _rechazo(
+                    503, BD_NO_DISPONIBLE, "La base de datos del agente no responde. Reintenta."
+                )
+            except Exception:
+                logger.exception("PANEL: error inesperado en %s", request.url.path)
+                return _rechazo(500, ERROR_INTERNO, "Error inesperado. Revisa el log del agente.")
 
         return manejador
+
+
+async def _cuerpo_excede(request: Request) -> bool:
+    declarado = request.headers.get("content-length")
+    if declarado is not None and declarado.isdigit() and int(declarado) > MAX_CUERPO_BYTES:
+        return True
+    # Sin Content-Length (chunked) se mide lo leido; Starlette lo guarda para la ruta.
+    return len(await request.body()) > MAX_CUERPO_BYTES
 
 
 def _resumen_validacion(exc: RequestValidationError) -> str:

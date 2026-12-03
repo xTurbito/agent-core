@@ -96,7 +96,14 @@ front; `mensaje` es para la persona y no lleva datos internos.
 | `VERSION_DESACTUALIZADA` | 409 | La seccion publicada cambio desde que se empezo el borrador, o `version_base` no es la ultima |
 | `SIN_CAMBIOS` | 409 | Publicar una seccion igual a la publicada |
 | `VERSION_INCOMPATIBLE` | 422 | Revertir a (o ver) una version cuyo contenido no pasa los esquemas actuales |
-| `PETICION_INVALIDA` | 422 | El cuerpo o los parametros no tienen la forma de la ruta (falta `revision_base`, `fuente` desconocida...) |
+| `PETICION_INVALIDA` | 422 | El cuerpo o los parametros no tienen la forma de la ruta (falta `revision_base`, `fuente` desconocida, caracteres que no se pueden guardar como NUL...) |
+| `CUERPO_DEMASIADO_GRANDE` | 413 | El cuerpo pasa de 64 KB |
+| `BD_NO_DISPONIBLE` | 503 | La BD del agente no responde (reintentable) |
+| `ERROR_INTERNO` | 500 | Error inesperado; el detalle queda en el log del agente, nunca en el mensaje |
+
+Excepcion: una ruta que no existe (404) o un metodo no permitido (405) los responde la
+app de FastAPI fuera del router, con su formato `{"detail": ...}`. El panel solo llama
+rutas de este contrato.
 | `CHAT_DESACTIVADO` | 503 | El chat de prueba esta apagado por env |
 | `LIMITE_SESIONES` | 429 | Se alcanzo el maximo de sesiones de prueba vivas |
 | `AGENTE_FALLO` | 502 | El agente no pudo responder en el chat de prueba |

@@ -400,8 +400,14 @@ def _validar(definicion: DefinicionSeccion, contenido: Any, codigo: str) -> Secc
     try:
         return definicion.modelo.model_validate(contenido)
     except ValidationError as exc:
+        # Para la persona: campo y problema. Sin str(exc): trae el valor recibido, el nombre
+        # de la clase interna y la version de Pydantic.
+        detalles = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or 'contenido'}: {e['msg']}"
+            for e in exc.errors()
+        )
         raise ConfigRechazada(
-            f"La seccion {definicion.titulo!r} no es valida: {exc}", codigo, definicion.nombre
+            f"La seccion {definicion.titulo} no es valida: {detalles}", codigo, definicion.nombre
         ) from None
 
 

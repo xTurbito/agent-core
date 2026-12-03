@@ -6,6 +6,7 @@ La autenticacion se prueba sin BD; el flujo completo, con Postgres (TEST_POSTGRE
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+import psycopg
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -255,3 +256,73 @@ with schema_temporal(URL) as schema:
         "BORRADOR_DESACTUALIZADO",
     )
     print("OK: revertir, rebase y descartar por HTTP")
+
+    # Caso 11 (regresion del verificador): NUL y textos que Postgres no guarda -> 422, nunca 500
+    p = TestClient(c.app, raise_server_exceptions=False)
+    rev_identidad = p.get("/panel/config/borrador/identidad", headers=AUTH).json()["revision"]
+    con_nul = {
+        "contenido": {"esquema": 1, "nombre_asistente": "a\u0000b"},
+        "revision_base": rev_identidad,
+    }
+    _rechazo(p.put("/panel/config/borrador/identidad", json=con_nul, headers=AUTH), 422,
+             "PETICION_INVALIDA")
+    actual = p.get("/panel/config/borrador/politicas", headers=AUTH).json()["revision"]
+    p.put(
+        "/panel/config/borrador/politicas",
+        json={"contenido": {"esquema": 1, "anticipo": "Nuevo."}, "revision_base": actual},
+        headers=AUTH,
+    )
+    _rechazo(
+        p.post(
+            "/panel/config/secciones/politicas/publicar",
+            json={"revision": actual + 1, "nota": "a\u0000b"},
+            headers=AUTH,
+        ),
+        422,
+        "PETICION_INVALIDA",
+    )
+    nul_en_autor = {**AUTH, "X-Panel-User": "7", "X-Panel-User-Name": "%00%C3%28"}
+    _rechazo(
+        p.post(
+            "/panel/config/borrador/politicas/descartar",
+            json={"revision_base": actual + 1},
+            headers=nul_en_autor,
+        ),
+        422,
+        "PETICION_INVALIDA",
+    )
+    print("OK: NUL en contenido, nota o autor -> 422 PETICION_INVALIDA")
+
+    # Caso 12: el mensaje de CONTENIDO_INVALIDO es para la persona, sin internos de Pydantic
+    r = p.put(
+        "/panel/config/borrador/identidad",
+        json={"contenido": {"esquema": 1}, "revision_base": 99},
+        headers=AUTH,
+    )
+    _rechazo(r, 422, "CONTENIDO_INVALIDO")
+    mensaje = r.json()["mensaje"]
+    assert "nombre_asistente" in mensaje, mensaje
+    for interno in ("input_value", "pydantic", "errors.pydantic.dev", "validation error for"):
+        assert interno not in mensaje, f"{interno!r} no va en el mensaje: {mensaje}"
+    print("OK: CONTENIDO_INVALIDO dice el campo, sin internos")
+
+    # Caso 13: cuerpo demasiado grande -> 413 antes de tocar la BD
+    enorme = {"contenido": {"esquema": 1, "nombre_asistente": "x" * 70_000}, "revision_base": 0}
+    _rechazo(p.put("/panel/config/borrador/identidad", json=enorme, headers=AUTH), 413,
+             "CUERPO_DEMASIADO_GRANDE")
+    print("OK: cuerpo de mas de 64 KB -> 413")
+
+
+# Caso 14 (regresion del verificador): BD caida -> 503 BD_NO_DISPONIBLE, nunca 500
+@contextmanager
+def _bd_caida():
+    raise psycopg.OperationalError("connection refused (host=secreto password=no-sale)")
+    yield
+
+
+r = TestClient(_cliente(_bd_caida).app, raise_server_exceptions=False).get(
+    "/panel/config/borrador", headers=AUTH
+)
+_rechazo(r, 503, "BD_NO_DISPONIBLE")
+assert "secreto" not in r.text and "password" not in r.text, "no se filtra la conexion"
+print("OK: BD caida -> 503 BD_NO_DISPONIBLE sin filtrar la conexion")
