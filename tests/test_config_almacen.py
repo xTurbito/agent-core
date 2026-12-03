@@ -359,3 +359,51 @@ with _almacen() as conn:
         raise AssertionError("numeros que no suben deben fallar")
     assert almacen.historial(conn) == []
 print("OK: importar historial conserva los campos y la secuencia sigue")
+
+# Caso 13: cargar_version arma una version vieja como la veria el bot (para la vista previa)
+with _almacen() as conn:
+    _guardar_y_publicar(conn, R, "identidad", _identidad("Ana"))  # v1
+    _guardar_y_publicar(conn, R, "identidad", _identidad("Beto"))  # v2
+    v1 = almacen.cargar_version(conn, R, 1)
+    assert v1.version == 1
+    assert v1.secciones["identidad"].nombre_asistente == "Ana"
+    assert v1.secciones["politicas"].anticipo == "Sin anticipo.", "lo no publicado usa el default"
+    assert v1.sin_publicar == frozenset({"politicas"})
+    assert v1.revisiones == {}
+    _rechazo(almacen.NO_ENCONTRADA, lambda: almacen.cargar_version(conn, R, 9))
+
+    _guardar_y_publicar(conn, R, "politicas", _politicas("Se pide anticipo."))  # v3
+    _rechazo(almacen.VERSION_INCOMPATIBLE, lambda: almacen.cargar_version(conn, _registro_v2(), 3))
+print("OK: cargar_version arma una version vieja con defaults y la valida")
+
+# Caso 14 (regresion del verificador): ids uuid en listas, como pide el contrato, no truenan
+import uuid  # noqa: E402
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class Item(BaseModel):
+    id: uuid.UUID
+    texto: TextoComportamiento
+
+
+class Faq(SeccionBase):
+    preguntas: list[Item]
+
+
+RF = RegistroSecciones()
+RF.registrar("faq", Faq, titulo="FAQ", default={"esquema": 1, "preguntas": []})
+ID = uuid.UUID("0b0c0d0e-0000-4000-8000-000000000001")
+with _almacen() as conn:
+    faq = {"esquema": 1, "preguntas": [{"id": str(ID), "texto": "Abrimos a las 10."}]}
+    s = almacen.guardar_borrador(conn, RF, "faq", faq, 0)
+    assert s.contenido == faq, "se guarda en forma JSON (uuid como texto)"
+    v = almacen.publicar(conn, RF, "faq", s.revision)
+    assert v.secciones["faq"] == faq
+    assert almacen.cargar(conn, RF).secciones["faq"].preguntas[0].id == ID
+print("OK: tipos no JSON (uuid) se guardan en forma JSON")
+
+# Caso 15: revertir sin ninguna version -> NO_ENCONTRADA (no hay a donde revertir)
+with _almacen() as conn:
+    _rechazo(almacen.NO_ENCONTRADA, lambda: almacen.revertir(conn, R, 1, version_base=0))
+print("OK: revertir en un almacen vacio -> NO_ENCONTRADA")

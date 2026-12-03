@@ -197,6 +197,20 @@ def cargar(
     )
 
 
+def cargar_version(conn: Connection, registro: RegistroSecciones, numero: int) -> ConfigCargada:
+    """Una version vieja tal como la veria el bot (vista previa de `?version=N`)."""
+    version = ver_version(conn, numero)
+    secciones: dict[str, SeccionBase] = {}
+    sin_publicar: set[str] = set()
+    for nombre in registro.nombres():
+        definicion = registro.obtener(nombre)
+        if nombre not in version.secciones:
+            sin_publicar.add(nombre)
+        contenido = version.secciones.get(nombre, definicion.default)
+        secciones[nombre] = _validar(definicion, contenido, VERSION_INCOMPATIBLE)
+    return ConfigCargada(numero, secciones, {}, frozenset(sin_publicar))
+
+
 # ---------------------------------------------------------------- borradores
 
 
@@ -209,7 +223,7 @@ def guardar_borrador(
     autor: Autor | None = None,
 ) -> EstadoSeccion:
     definicion = _definicion(registro, nombre)
-    limpio = _validar(definicion, contenido, CONTENIDO_INVALIDO).model_dump()
+    limpio = _validar(definicion, contenido, CONTENIDO_INVALIDO).model_dump(mode="json")
     with conn.transaction():
         fila = _leer_borrador(conn, nombre, bloquear=True)
         _exigir_revision(fila, revision_base)
@@ -284,7 +298,7 @@ def publicar(
             contenido = publicado if publicado is not None else definicion.default
 
         # Se vuelve a validar: el esquema pudo cambiar desde que se guardo el borrador.
-        limpio = _validar(definicion, contenido, CONTENIDO_INVALIDO).model_dump()
+        limpio = _validar(definicion, contenido, CONTENIDO_INVALIDO).model_dump(mode="json")
         if publicado is not None and huella(limpio) == huella(publicado):
             raise ConfigRechazada("No hay cambios para publicar.", SIN_CAMBIOS, nombre)
 
@@ -318,7 +332,9 @@ def revertir(
     with conn.transaction():
         _bloquear_versiones(conn)
         ultima = _ultima(conn)
-        if ultima is None or ultima.numero != version_base:
+        if ultima is None:
+            raise ConfigRechazada("No hay versiones a las cuales revertir.", NO_ENCONTRADA)
+        if ultima.numero != version_base:
             raise ConfigRechazada(
                 "Alguien publico otra version mientras revisabas. Recarga el historial.",
                 VERSION_DESACTUALIZADA,
