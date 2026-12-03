@@ -19,7 +19,7 @@ Objetivo: implementar en `core/configuracion/` el motor de config descrito en `d
 |---|---|---|---|
 | T1 | S2, S3, S4 | inline: `core/configuracion/secciones.py` | hecho: 9/9, bateria 24/24, ruff y mypy limpios en lo nuevo |
 | T2 | S5 | inline: migracion 101 + `core/configuracion/almacen.py` | hecho: 12/12 con Postgres, mutacion del lock detectada 3/3 |
-| T3 | S6 | inline: cargador con cache + contexto | pendiente |
+| T3 | S6 | inline: `core/configuracion/cargador.py` | hecho: 6/6 (1 con Postgres) |
 | T4 | S7 | inline: router FastAPI | pendiente |
 | T5 | S8 | inline: chat de prueba + registro de tools con efecto | pendiente |
 
@@ -31,3 +31,4 @@ Rutas inline: Miguel teclea cada unidad; no hay razon para delegar escritores. R
 - L2 (2026-12-02): T1 RED: `tests/test_config_secciones.py`.
 - L3 (2026-12-02): Miguel: "siempreme pasa el codigo, se que escribes mas rapido que yo, pero me gusta leer lo que vas a implementar" y despues "na escribelo y ya despues lee el archivo de todo lo que escribiste, como revisor". T1 GREEN con codigo de Claude (validado antes en copia); Miguel revisa el archivo. 9/9, bateria 24/24, ruff limpio, mypy sin errores nuevos (8 previos en core). Risk: none (modulo nuevo, nadie lo importa aun).
 - L4 (2026-12-02): Miguel: "si vas con eso". T2 RED (ImportError de `almacen`) -> GREEN con codigo de Claude: 12/12 contra Postgres local (schemas temporales), bateria 25/25, mypy sin errores nuevos; ruff solo marca E402/I001 de `setup_app_db.py`, patron previo de `sys.path`. Mutacion: sin el LOCK TABLE el caso 11 truena 3/3 con UniqueViolation. Decisiones: migracion 101 (100+ reservado a core: Jisa ya aplico su 6 y 7 y se saltaria una 6 de core); tablas `agent_motor_config_*` (no chocan con las `agent_config_*` de Jisa); `LOCK TABLE ... IN EXCLUSIVE MODE` en vez de advisory lock (por schema; contrato actualizado); la fila del borrador nunca se borra (contenido NULL = sin borrador) para que la revision siempre suba. Risk: item 4 (locks y orden de transacciones) -> verificador independiente.
+- L5 (2026-12-02): T3 RED (ModuleNotFoundError) -> GREEN: `con_cache` (TTL, ultima buena con BD caida o VERSION_INCOMPATIBLE, espera el TTL tras una falla), `por_defecto` (defaults del registro si nunca leyo), `desde_postgres(url, registro, borradores)`, `con_config(cargar, como_prompt, contexto_negocio)`. 6/6, ruff limpio, mypy sin errores nuevos. Risk: none (modulo nuevo, nadie lo usa aun).
