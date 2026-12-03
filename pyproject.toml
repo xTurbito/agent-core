@@ -9,3 +9,18 @@ select = ["E", "F", "I", "UP", "B", "C4"]
 python_version = "3.12"
 ignore_missing_imports = true
 plugins = ["pydantic.mypy"]
+
+# El motor de config es codigo nuevo que consumen todos los forks: tipado estricto desde
+# el inicio. (`strict = true` no se acepta por modulo; estas son sus banderas.)
+[[tool.mypy.overrides]]
+module = "core.configuracion.*"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+check_untyped_defs = true
+warn_return_any = true
+no_implicit_reexport = true
+strict_equality = true

@@ -58,9 +58,10 @@ como port explicito (un merge no resuelve los `using`).
 
 ## Concurrencia
 
-- **Publicar y revertir se serializan.** Dentro de la transaccion se toma un lock
-  exclusivo (advisory lock de transaccion de Postgres, o `SELECT ... FOR UPDATE` sobre
-  una fila guardiana) ANTES de leer la ultima version; N+1 se calcula con el lock tomado.
+- **Publicar y revertir se serializan.** Dentro de la transaccion se toma
+  `LOCK TABLE <versiones> IN EXCLUSIVE MODE` ANTES de leer la ultima version; N+1 se
+  calcula con el lock tomado. Deja leer, bloquea a cualquier otro que publique, y es por
+  schema (un advisory lock seria global a la BD y frenaria a otros forks del servidor).
   Dos publicaciones simultaneas de secciones distintas producen N+1 y N+2, y la segunda
   incluye la primera. Nunca un 500 por violar el unique de `numero`, nunca un snapshot
   que pierda la otra seccion.
@@ -94,7 +95,15 @@ front; `mensaje` es para la persona y no lleva datos internos.
 | `BORRADOR_DESACTUALIZADO` | 409 | `revision_base`/`revision` no es la actual del borrador |
 | `VERSION_DESACTUALIZADA` | 409 | La seccion publicada cambio desde que se empezo el borrador, o `version_base` no es la ultima |
 | `SIN_CAMBIOS` | 409 | Publicar una seccion igual a la publicada |
-| `VERSION_INCOMPATIBLE` | 422 | Revertir a una version cuyo contenido no pasa los esquemas actuales |
+| `VERSION_INCOMPATIBLE` | 422 | Revertir a (o ver) una version cuyo contenido no pasa los esquemas actuales |
+| `PETICION_INVALIDA` | 422 | El cuerpo o los parametros no tienen la forma de la ruta (falta `revision_base`, `fuente` desconocida, caracteres que no se pueden guardar como NUL...) |
+| `CUERPO_DEMASIADO_GRANDE` | 413 | El cuerpo pasa de 64 KB |
+| `BD_NO_DISPONIBLE` | 503 | La BD del agente no responde (reintentable) |
+| `ERROR_INTERNO` | 500 | Error inesperado; el detalle queda en el log del agente, nunca en el mensaje |
+
+Excepcion: una ruta que no existe (404) o un metodo no permitido (405) los responde la
+app de FastAPI fuera del router, con su formato `{"detail": ...}`. El panel solo llama
+rutas de este contrato.
 | `CHAT_DESACTIVADO` | 503 | El chat de prueba esta apagado por env |
 | `LIMITE_SESIONES` | 429 | Se alcanzo el maximo de sesiones de prueba vivas |
 | `AGENTE_FALLO` | 502 | El agente no pudo responder en el chat de prueba |
@@ -228,8 +237,12 @@ Lo anterior mas `"secciones": {"politicas": {"esquema": 1, "contenido": {...}}, 
 acepta `?borradores=politicas,faq` para aplicar solo esos (default: todos).
 
 ```json
-{"fuente": "borrador", "version": 8, "revisiones": {"politicas": 4}, "texto": "..."}
+{"fuente": "borrador", "version": 8, "revisiones": {"politicas": 4}, "sin_publicar": ["faq"],
+ "texto": "..."}
 ```
+
+`fuente` vale `borrador`, `publicada` o `version`. `sin_publicar` son las secciones que
+entraron con su default.
 
 `texto` sale del mismo `como_prompt()` que usa el agente en cada turno, nunca de una
 reconstruccion en el front. `fuente` y `revisiones` dicen exactamente que se esta viendo:
@@ -256,6 +269,8 @@ otra persona; `revisiones` en la respuesta dice exactamente que se aplico.
 - El agente usa la sesion `panel:<session_id>`, con checkpointer en memoria: nunca
   comparte hilo ni checkpoint con un lead real.
 - Sin senales ni handoff (solo corren en el canal real).
+- Si la BD no responde al leer la config del turno: 503 `BD_NO_DISPONIBLE`, igual que el
+  resto de la API.
 - **Tools con efecto en dry-run**: la tool lo DECLARA en su definicion (registro de core)
   y core la envuelve: en sesiones `panel:` no ejecuta el efecto, regresa un resultado
   simulado y aparece en `herramientas_simuladas`. No se resuelve con texto en el prompt.
@@ -285,6 +300,37 @@ Borra esa conversacion de prueba. Responde `{"ok": true}`.
 | `PUT /borrador/{seccion}` | No a ciegas: si la primera llego, el reintento da 409; recargar y decidir |
 | `POST .../publicar`, `POST .../revertir` | Nunca |
 | `POST /chat` | No (gasta tokens y duplica el turno) |
+
+## Como lo conecta un fork
+
+```python
+from core.configuracion.api import conectar_postgres, create_config_router
+from core.configuracion.cargador import con_cache, con_config, desde_postgres, por_defecto
+from core.configuracion.chat import ChatPrueba, con_efecto
+from core.configuracion.secciones import RegistroSecciones
+
+REGISTRO = RegistroSecciones()
+REGISTRO.registrar("politicas", Politicas, titulo="Politicas", default={...})
+con_efecto(agendar_cita)  # la tool lo declara: en el chat de prueba se simula
+
+# El bot: lo publicado, con cache y ultima buena.
+leer = con_cache(desde_postgres(url, REGISTRO), por_defecto(REGISTRO))
+agente = build_agent(llm, TOOLS, PROMPT, context_provider=con_config(leer, como_prompt))
+
+# El chat de prueba: borradores elegidos, sin cache, tools con efecto simuladas.
+chat = ChatPrueba(REGISTRO, lambda b: desde_postgres(url, REGISTRO, b)(), como_prompt,
+                  max_sesiones=settings.panel_chat_max_sesiones,
+                  ttl_segundos=settings.panel_chat_ttl_minutos * 60)
+chat.armar(llm, TOOLS, PROMPT)  # aplica simular_efectos, proveedor y memoria propia
+
+app.include_router(create_config_router(conectar_postgres, REGISTRO, como_prompt, chat=chat))
+```
+
+Tablas: migracion 101 de `scripts/setup_app_db.py` (los numeros 100+ son de core).
+
+Limites del guard: `chat.armar` impide olvidar la simulacion, pero una tool que nunca
+declaro `con_efecto` corre de verdad en el chat de prueba. Declararlo es parte de escribir
+la tool. `con_efecto` va en la definicion: se lee al armar el agente.
 
 ## Fuera de este contrato
 
