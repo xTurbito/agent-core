@@ -12,7 +12,7 @@ Contrato: docs/contrato-panel-config.md (POST /chat). Reglas:
 import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from threading import Lock
+from threading import Condition
 from typing import Any, Protocol
 
 from langchain_core.messages import ToolMessage
@@ -104,7 +104,9 @@ class ChatPrueba:
         self._max_sesiones = max_sesiones
         self._ttl = ttl_segundos
         self._reloj = reloj
-        self._lock = Lock()
+        # Condition (y no Lock): quien reusa una sesion que se esta borrando espera aqui.
+        self._lock = Condition()
+        self._borrando: set[str] = set()
         self._actividad: dict[str, float] = {}
         self._seleccion: dict[str, tuple[str, ...]] = {}
         self._cargada: dict[str, ConfigCargada] = {}
@@ -208,19 +210,36 @@ class ChatPrueba:
             vencidas = [h for h, t in self._actividad.items() if ahora - t >= self._ttl]
             for h in vencidas:
                 self._olvidar(h)
-            if hilo not in self._actividad and len(self._actividad) >= self._max_sesiones:
-                raise ConfigRechazada(
-                    "Hay demasiadas conversaciones de prueba abiertas. Reinicia alguna o "
-                    "espera unos minutos.",
-                    LIMITE_SESIONES,
-                )
-            self._actividad[hilo] = ahora
+                self._borrando.add(h)
+            # Si OTRA peticion esta borrando esta sesion, se espera a que termine: si no,
+            # ese borrado tardio se llevaria la conversacion que esta por empezar aqui.
+            while hilo in self._borrando and hilo not in vencidas:
+                self._lock.wait(timeout=1)
+            lleno = hilo not in self._actividad and len(self._actividad) >= self._max_sesiones
+            if not lleno:
+                self._actividad[hilo] = ahora
         # Fuera del lock: reset_thread espera el lock de esa sesion en el runner, y si
         # estaba a medio turno frenaria a todas las demas sesiones mientras tanto.
         # Con InMemorySaver, reset_thread borra el hilo: la memoria se libera. Si la sesion
-        # vencida es la misma que vuelve, arranca limpia.
-        for h in vencidas:
-            runner.reset_thread(h)
+        # vencida es la misma que vuelve, arranca limpia (esta misma peticion la borra).
+        # Se borra aunque esta peticion se rechace por el limite.
+        try:
+            for h in vencidas:
+                runner.reset_thread(h)
+        finally:
+            with self._lock:
+                self._soltar_borrados(vencidas)
+        if lleno:
+            raise ConfigRechazada(
+                "Hay demasiadas conversaciones de prueba abiertas. Reinicia alguna o "
+                "espera unos minutos.",
+                LIMITE_SESIONES,
+            )
+
+    def _soltar_borrados(self, hilos: list[str]) -> None:
+        # Llamar con self._lock tomado.
+        self._borrando.difference_update(hilos)
+        self._lock.notify_all()
 
     def _olvidar(self, hilo: str) -> None:
         self._actividad.pop(hilo, None)

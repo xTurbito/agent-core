@@ -358,3 +358,45 @@ assert chat.runner.get_conversation_messages(f"{PREFIJO_SESION}a") == [], "' a '
 _cuerpo(c.post("/panel/config/chat/%20%20/reiniciar", headers=AUTH), 422, "PETICION_INVALIDA")
 _cuerpo(c.post(f"/panel/config/chat/{'x' * 101}/reiniciar", headers=AUTH), 422, "PETICION_INVALIDA")
 print("OK: BD caida en el chat -> 503; reiniciar normaliza y valida el session_id")
+
+# Caso 12 (judgment-day S1): borrar una sesion vencida no se lleva la conversacion de quien
+# la reusa en ese instante: quien la reusa espera a que termine el borrado.
+
+
+class RunnerConMemoria:
+    def __init__(self) -> None:
+        self.conversaciones: dict[str, list[str]] = {}
+        self.entro_a_borrar = threading.Event()
+        self.soltar = threading.Event()
+
+    def responder(self, session_id: str, mensaje: str) -> str:
+        self.conversaciones.setdefault(session_id, []).append(mensaje)
+        return "ok"
+
+    def get_conversation_messages(self, session_id: str) -> list:
+        return list(self.conversaciones.get(session_id, []))
+
+    def reset_thread(self, session_id: str) -> None:
+        self.entro_a_borrar.set()
+        self.soltar.wait(timeout=5)
+        self.conversaciones.pop(session_id, None)
+
+
+reloj = Reloj()
+reuso = ChatPrueba(REGISTRO, Lector(), lambda s: "", ttl_segundos=60, reloj=reloj)
+reuso.runner = RunnerConMemoria()
+reuso.responder("a", "vieja", borradores=None)
+reloj.ahora = 61
+borrador_hilo = threading.Thread(target=lambda: reuso.responder("b", "x", borradores=None))
+borrador_hilo.start()
+assert reuso.runner.entro_a_borrar.wait(timeout=5), "b empieza a borrar la sesion vencida a"
+vuelve_a = threading.Thread(target=lambda: reuso.responder("a", "nueva", borradores=None))
+vuelve_a.start()
+vuelve_a.join(timeout=0.3)
+reuso.runner.soltar.set()
+borrador_hilo.join(timeout=5)
+vuelve_a.join(timeout=5)
+assert reuso.runner.conversaciones.get(f"{PREFIJO_SESION}a") == ["nueva"], (
+    reuso.runner.conversaciones
+)
+print("OK: reusar una sesion mientras se borra no pierde la conversacion nueva")

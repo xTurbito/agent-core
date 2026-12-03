@@ -114,8 +114,16 @@ async def _cuerpo_excede(request: Request) -> bool:
     declarado = request.headers.get("content-length")
     if declarado is not None and declarado.isdigit() and int(declarado) > MAX_CUERPO_BYTES:
         return True
-    # Sin Content-Length (chunked) se mide lo leido; Starlette lo guarda para la ruta.
-    return len(await request.body()) > MAX_CUERPO_BYTES
+    # Sin Content-Length (chunked) se lee por partes y se corta en cuanto pasa el tope:
+    # body() leeria TODO antes de medir, y aqui aun no se valida la clave.
+    recibido = bytearray()
+    async for parte in request.stream():
+        recibido.extend(parte)
+        if len(recibido) > MAX_CUERPO_BYTES:
+            return True
+    # Lo mismo que hace Request.body() de Starlette al leer: la ruta lo reusa de aqui.
+    request._body = bytes(recibido)
+    return False
 
 
 def _resumen_validacion(exc: RequestValidationError) -> str:

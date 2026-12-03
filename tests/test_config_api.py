@@ -326,3 +326,62 @@ r = TestClient(_cliente(_bd_caida).app, raise_server_exceptions=False).get(
 _rechazo(r, 503, "BD_NO_DISPONIBLE")
 assert "secreto" not in r.text and "password" not in r.text, "no se filtra la conexion"
 print("OK: BD caida -> 503 BD_NO_DISPONIBLE sin filtrar la conexion")
+
+
+# Caso 15 (judgment-day J1): sin Content-Length (chunked) se deja de leer al pasar 64 KB.
+# Directo por ASGI: el TestClient leeria todo del lado del cliente y no mediria al servidor.
+import asyncio  # noqa: E402
+import json  # noqa: E402
+
+
+async def _put_chunked(app, partes: list[bytes]) -> tuple[int, dict, int]:
+    pedidos = {"n": 0}
+    respuesta: dict = {"status": 0, "cuerpo": b""}
+
+    async def receive():
+        pedidos["n"] += 1
+        return {
+            "type": "http.request",
+            "body": partes[pedidos["n"] - 1],
+            "more_body": pedidos["n"] < len(partes),
+        }
+
+    async def send(mensaje):
+        if mensaje["type"] == "http.response.start":
+            respuesta["status"] = mensaje["status"]
+        elif mensaje["type"] == "http.response.body":
+            respuesta["cuerpo"] += mensaje.get("body", b"")
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "PUT",
+        "scheme": "http",
+        "path": "/panel/config/borrador/identidad",
+        "raw_path": b"/panel/config/borrador/identidad",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"authorization", f"Bearer {CLAVE}".encode()),
+            (b"content-type", b"application/json"),
+            (b"transfer-encoding", b"chunked"),
+        ],
+        "client": ("test", 1),
+        "server": ("test", 80),
+    }
+    await app(scope, receive, send)
+    return respuesta["status"], json.loads(respuesta["cuerpo"]), pedidos["n"]
+
+
+status, cuerpo, pedidos = asyncio.run(_put_chunked(_cliente(_sin_bd).app, [b"x" * 8192] * 100))
+assert status == 413 and cuerpo["codigo"] == "CUERPO_DEMASIADO_GRANDE", (status, cuerpo)
+assert pedidos <= 10, f"el servidor pidio {pedidos} chunks de 100: debe cortar al pasar 64 KB"
+print("OK: un cuerpo chunked grande se corta sin leerlo completo")
+
+# Un cuerpo chunked chico si llega a la ruta: se valida (aqui falta revision_base -> 422).
+chico = [b'{"contenido": ', b'{"esquema": 1}}']
+status, cuerpo, _ = asyncio.run(_put_chunked(_cliente(_sin_bd).app, chico))
+assert status == 422 and cuerpo["codigo"] == "PETICION_INVALIDA", (status, cuerpo)
+assert "revision_base" in cuerpo["mensaje"], cuerpo
+print("OK: un cuerpo chunked chico llega completo a la ruta")
