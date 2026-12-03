@@ -20,11 +20,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from psycopg import Connection
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from core.configuracion import almacen
 from core.configuracion.almacen import Autor, ConfigCargada, ConfigRechazada
 from core.configuracion.cargador import ComoPrompt
+from core.configuracion.chat import LIMITE_SESIONES, ChatPrueba
 from core.configuracion.secciones import RegistroSecciones
 from core.settings import settings
 
@@ -38,6 +39,8 @@ PETICION_INVALIDA = "PETICION_INVALIDA"
 CUERPO_DEMASIADO_GRANDE = "CUERPO_DEMASIADO_GRANDE"
 BD_NO_DISPONIBLE = "BD_NO_DISPONIBLE"
 ERROR_INTERNO = "ERROR_INTERNO"
+CHAT_DESACTIVADO = "CHAT_DESACTIVADO"
+AGENTE_FALLO = "AGENTE_FALLO"
 
 MAX_NOTA = 500
 # Una seccion de config es texto de comportamiento: 64 KB sobra (mismo tope que tenia Volt).
@@ -52,6 +55,7 @@ _ESTADO_HTTP = {
     almacen.SECCION_DESCONOCIDA: 404,
     almacen.CONTENIDO_INVALIDO: 422,
     almacen.VERSION_INCOMPATIBLE: 422,
+    LIMITE_SESIONES: 429,
 }
 
 
@@ -177,10 +181,29 @@ class Revertir(BaseModel):
     nota: str | None = Field(default=None, max_length=MAX_NOTA)
 
 
+class ChatPeticion(BaseModel):
+    session_id: str = Field(max_length=100)
+    mensaje: str = Field(min_length=1, max_length=settings.max_message_length)
+    borradores: list[str] | None = None
+
+    @field_validator("session_id")
+    @classmethod
+    def _session_id_no_vacio(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("session_id no puede ir vacio")
+        return v.strip()
+
+
 def create_config_router(
-    conectar: Conectar, registro: RegistroSecciones, como_prompt: ComoPrompt
+    conectar: Conectar,
+    registro: RegistroSecciones,
+    como_prompt: ComoPrompt,
+    chat: ChatPrueba | None = None,
 ) -> APIRouter:
-    """`conectar` abre una conexion por peticion; `como_prompt` es el mismo que usa el bot."""
+    """`conectar` abre una conexion por peticion; `como_prompt` es el mismo que usa el bot.
+
+    `chat` es el chat de prueba (opcional); ademas se enciende con PANEL_CHAT_ENABLED.
+    """
     router = APIRouter(
         prefix="/panel/config",
         dependencies=[Depends(exigir_clave_panel)],
@@ -284,7 +307,40 @@ def create_config_router(
                 config = almacen.cargar(conn, registro, pedidos)
         return _vista(fuente_real, config, como_prompt)
 
+    @router.post("/chat")
+    def chat_prueba(req: ChatPeticion) -> dict[str, Any]:
+        # No se reintenta: gasta tokens y duplica el turno (ver el contrato).
+        activo = _chat_activo(chat)
+        try:
+            r = activo.responder(req.session_id, req.mensaje, req.borradores)
+        except ConfigRechazada:
+            raise
+        except Exception:
+            # Sin el texto del mensaje en el log: solo la sesion de prueba.
+            logger.exception("PANEL: el chat de prueba fallo (sesion %s)", req.session_id)
+            raise RechazoPanel(
+                502, AGENTE_FALLO, "El agente no pudo responder. Revisa el log del agente."
+            ) from None
+        return {
+            "respuesta": r.respuesta,
+            "version": r.version,
+            "revisiones": r.revisiones,
+            "herramientas_simuladas": r.herramientas_simuladas,
+        }
+
+    @router.post("/chat/{session_id}/reiniciar")
+    def reiniciar_chat(session_id: str) -> dict[str, Any]:
+        _chat_activo(chat).reiniciar(session_id)
+        return {"ok": True}
+
     return router
+
+
+def _chat_activo(chat: ChatPrueba | None) -> ChatPrueba:
+    # Se revisa por peticion: apagar PANEL_CHAT_ENABLED no exige reconstruir el router.
+    if chat is None or not settings.panel_chat_enabled:
+        raise RechazoPanel(503, CHAT_DESACTIVADO, "El chat de prueba esta apagado en este agente.")
+    return chat
 
 
 def _vista(fuente: str, config: ConfigCargada, como_prompt: ComoPrompt) -> dict[str, Any]:

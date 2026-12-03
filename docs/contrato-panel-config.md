@@ -299,6 +299,35 @@ Borra esa conversacion de prueba. Responde `{"ok": true}`.
 | `POST .../publicar`, `POST .../revertir` | Nunca |
 | `POST /chat` | No (gasta tokens y duplica el turno) |
 
+## Como lo conecta un fork
+
+```python
+from core.configuracion.api import conectar_postgres, create_config_router
+from core.configuracion.cargador import con_cache, con_config, desde_postgres, por_defecto
+from core.configuracion.chat import ChatPrueba, con_efecto, simular_efectos
+from core.configuracion.secciones import RegistroSecciones
+
+REGISTRO = RegistroSecciones()
+REGISTRO.registrar("politicas", Politicas, titulo="Politicas", default={...})
+con_efecto(agendar_cita)  # la tool lo declara: en el chat de prueba se simula
+
+# El bot: lo publicado, con cache y ultima buena.
+leer = con_cache(desde_postgres(url, REGISTRO), por_defecto(REGISTRO))
+agente = build_agent(llm, TOOLS, PROMPT, context_provider=con_config(leer, como_prompt))
+
+# El chat de prueba: borradores elegidos, sin cache, tools con efecto simuladas.
+chat = ChatPrueba(REGISTRO, lambda b: desde_postgres(url, REGISTRO, b)(), como_prompt,
+                  max_sesiones=settings.panel_chat_max_sesiones,
+                  ttl_segundos=settings.panel_chat_ttl_minutos * 60)
+chat.runner = AgentRunner(build_agent(llm, simular_efectos(TOOLS), PROMPT,
+                                      checkpointer=InMemorySaver(),
+                                      context_provider=chat.proveedor))
+
+app.include_router(create_config_router(conectar_postgres, REGISTRO, como_prompt, chat=chat))
+```
+
+Tablas: migracion 101 de `scripts/setup_app_db.py` (los numeros 100+ son de core).
+
 ## Fuera de este contrato
 
 - Migrar los datos actuales de cada fork (documentos, tablas o constantes en codigo) a

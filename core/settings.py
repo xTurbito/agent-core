@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # Clave del panel para /panel/config (la guarda el backend del panel, nunca el
     # navegador). Sin ella el panel responde 503: fail-closed.
     panel_api_key: str | None = None
+    # Chat de prueba del panel: apagado por default porque comparte el unico worker con
+    # los leads reales. Limite de sesiones vivas y minutos sin actividad antes de borrarlas.
+    panel_chat_enabled: bool = False
+    panel_chat_max_sesiones: int = 20
+    panel_chat_ttl_minutos: int = 60
 
     # Si esta vacio, el reporte de errores se queda solo en logging local
     # (ver core/error_reporting.py).
