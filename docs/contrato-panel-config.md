@@ -95,7 +95,8 @@ front; `mensaje` es para la persona y no lleva datos internos.
 | `BORRADOR_DESACTUALIZADO` | 409 | `revision_base`/`revision` no es la actual del borrador |
 | `VERSION_DESACTUALIZADA` | 409 | La seccion publicada cambio desde que se empezo el borrador, o `version_base` no es la ultima |
 | `SIN_CAMBIOS` | 409 | Publicar una seccion igual a la publicada |
-| `VERSION_INCOMPATIBLE` | 422 | Revertir a una version cuyo contenido no pasa los esquemas actuales |
+| `VERSION_INCOMPATIBLE` | 422 | Revertir a (o ver) una version cuyo contenido no pasa los esquemas actuales |
+| `PETICION_INVALIDA` | 422 | El cuerpo o los parametros no tienen la forma de la ruta (falta `revision_base`, `fuente` desconocida...) |
 | `CHAT_DESACTIVADO` | 503 | El chat de prueba esta apagado por env |
 | `LIMITE_SESIONES` | 429 | Se alcanzo el maximo de sesiones de prueba vivas |
 | `AGENTE_FALLO` | 502 | El agente no pudo responder en el chat de prueba |
@@ -229,8 +230,12 @@ Lo anterior mas `"secciones": {"politicas": {"esquema": 1, "contenido": {...}}, 
 acepta `?borradores=politicas,faq` para aplicar solo esos (default: todos).
 
 ```json
-{"fuente": "borrador", "version": 8, "revisiones": {"politicas": 4}, "texto": "..."}
+{"fuente": "borrador", "version": 8, "revisiones": {"politicas": 4}, "sin_publicar": ["faq"],
+ "texto": "..."}
 ```
+
+`fuente` vale `borrador`, `publicada` o `version`. `sin_publicar` son las secciones que
+entraron con su default.
 
 `texto` sale del mismo `como_prompt()` que usa el agente en cada turno, nunca de una
 reconstruccion en el front. `fuente` y `revisiones` dicen exactamente que se esta viendo:

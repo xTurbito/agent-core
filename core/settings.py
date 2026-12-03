@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     chat_api_key: str | None = None
     kommo_webhook_secret: str | None = None
     max_message_length: int = 4000
+    # Clave del panel para /panel/config (la guarda el backend del panel, nunca el
+    # navegador). Sin ella el panel responde 503: fail-closed.
+    panel_api_key: str | None = None
 
     # Si esta vacio, el reporte de errores se queda solo en logging local
     # (ver core/error_reporting.py).
