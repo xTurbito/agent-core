@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from core.configuracion.migracion import MIGRACION_MOTOR_CONFIG, SQL_MOTOR_CONFIG
 from core.settings import settings
 
 
@@ -128,6 +129,8 @@ MIGRATIONS = [
             ON conversation_profiles(handoff_recommended, qualification_score DESC);
         """,
     ),
+    # 100+ reservado para core; los forks agregan las suyas desde 6 (ver migracion.py).
+    (MIGRACION_MOTOR_CONFIG, SQL_MOTOR_CONFIG),
 ]
 
 

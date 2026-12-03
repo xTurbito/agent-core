@@ -58,9 +58,10 @@ como port explicito (un merge no resuelve los `using`).
 
 ## Concurrencia
 
-- **Publicar y revertir se serializan.** Dentro de la transaccion se toma un lock
-  exclusivo (advisory lock de transaccion de Postgres, o `SELECT ... FOR UPDATE` sobre
-  una fila guardiana) ANTES de leer la ultima version; N+1 se calcula con el lock tomado.
+- **Publicar y revertir se serializan.** Dentro de la transaccion se toma
+  `LOCK TABLE <versiones> IN EXCLUSIVE MODE` ANTES de leer la ultima version; N+1 se
+  calcula con el lock tomado. Deja leer, bloquea a cualquier otro que publique, y es por
+  schema (un advisory lock seria global a la BD y frenaria a otros forks del servidor).
   Dos publicaciones simultaneas de secciones distintas producen N+1 y N+2, y la segunda
   incluye la primera. Nunca un 500 por violar el unique de `numero`, nunca un snapshot
   que pierda la otra seccion.
