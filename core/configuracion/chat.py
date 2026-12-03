@@ -107,6 +107,35 @@ class ChatPrueba:
         self._seleccion: dict[str, tuple[str, ...]] = {}
         self._cargada: dict[str, ConfigCargada] = {}
 
+    def armar(
+        self,
+        llm: Any,
+        herramientas: Sequence[BaseTool],
+        system_prompt: str,
+        llm_respaldo: Any = None,
+    ) -> None:
+        """Arma el agente de prueba con las piezas que no se deben olvidar: las tools con
+        efecto simuladas, este `proveedor` y un checkpointer en memoria propio.
+
+        Preferible a armarlo a mano: pasar `TOOLS` sin `simular_efectos` ejecutaria efectos
+        reales desde el panel. Lo que no se puede detectar es una tool que nunca declaro
+        su efecto con `con_efecto`: eso es responsabilidad del fork.
+        """
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from core.agent import build_agent
+        from core.runner import AgentRunner
+
+        agente = build_agent(
+            llm,
+            simular_efectos(herramientas),
+            system_prompt,
+            checkpointer=InMemorySaver(),
+            context_provider=self.proveedor,
+            llm_respaldo=llm_respaldo,
+        )
+        self.runner = AgentRunner(agente)
+
     def proveedor(self, hilo: str) -> str | None:
         """context_provider del agente de prueba: config publicada + borradores elegidos.
 
@@ -162,9 +191,7 @@ class ChatPrueba:
             ahora = self._reloj()
             vencidas = [h for h, t in self._actividad.items() if ahora - t >= self._ttl]
             for h in vencidas:
-                # Con InMemorySaver, reset_thread borra el hilo: la memoria se libera.
                 self._olvidar(h)
-                runner.reset_thread(h)
             if hilo not in self._actividad and len(self._actividad) >= self._max_sesiones:
                 raise ConfigRechazada(
                     "Hay demasiadas conversaciones de prueba abiertas. Reinicia alguna o "
@@ -172,6 +199,12 @@ class ChatPrueba:
                     LIMITE_SESIONES,
                 )
             self._actividad[hilo] = ahora
+        # Fuera del lock: reset_thread espera el lock de esa sesion en el runner, y si
+        # estaba a medio turno frenaria a todas las demas sesiones mientras tanto.
+        # Con InMemorySaver, reset_thread borra el hilo: la memoria se libera. Si la sesion
+        # vencida es la misma que vuelve, arranca limpia.
+        for h in vencidas:
+            runner.reset_thread(h)
 
     def _olvidar(self, hilo: str) -> None:
         self._actividad.pop(hilo, None)

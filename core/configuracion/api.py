@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import unquote
 
 import psycopg
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -313,8 +313,8 @@ def create_config_router(
         activo = _chat_activo(chat)
         try:
             r = activo.responder(req.session_id, req.mensaje, req.borradores)
-        except ConfigRechazada:
-            raise
+        except (ConfigRechazada, psycopg.Error):
+            raise  # _RutaPanel: 4xx del contrato, o 503 BD_NO_DISPONIBLE como el resto
         except Exception:
             # Sin el texto del mensaje en el log: solo la sesion de prueba.
             logger.exception("PANEL: el chat de prueba fallo (sesion %s)", req.session_id)
@@ -329,8 +329,13 @@ def create_config_router(
         }
 
     @router.post("/chat/{session_id}/reiniciar")
-    def reiniciar_chat(session_id: str) -> dict[str, Any]:
-        _chat_activo(chat).reiniciar(session_id)
+    def reiniciar_chat(session_id: Annotated[str, Path(max_length=100)]) -> dict[str, Any]:
+        activo = _chat_activo(chat)
+        # Misma normalizacion que POST /chat: si no, " a " responderia ok sin borrar "a".
+        limpio = session_id.strip()
+        if not limpio:
+            raise RechazoPanel(422, PETICION_INVALIDA, "session_id no puede ir vacio.")
+        activo.reiniciar(limpio)
         return {"ok": True}
 
     return router

@@ -285,3 +285,76 @@ _cuerpo(
     "AGENTE_FALLO",
 )
 print("OK: /chat por HTTP: desactivado, forma, 401, 429, 422, 502 y reiniciar")
+
+
+# Caso 9 (verificador, fail-open): armar() aplica la simulacion; el fork no puede olvidarla
+EFECTOS_REALES.clear()
+chat_armado = ChatPrueba(REGISTRO, Lector(), lambda s: "Prueba.")
+chat_armado.armar(
+    ModeloFalso(messages=iter([_llamada("agendar_cita", "martes", "9"), AIMessage(content="Ok")])),
+    HERRAMIENTAS,
+    "Prueba.",
+)
+r = chat_armado.responder("z", "agenda", borradores=None)
+assert EFECTOS_REALES == [], "armar() simula las tools con efecto"
+assert r.herramientas_simuladas == ["agendar_cita"]
+print("OK: armar() arma el agente de prueba con las tools simuladas")
+
+# Caso 10 (verificador m2): limpiar una sesion vencida no bloquea a las demas
+import threading  # noqa: E402
+
+
+class RunnerLento:
+    def __init__(self) -> None:
+        self.soltar = threading.Event()
+
+    def responder(self, session_id: str, mensaje: str) -> str:
+        return "ok"
+
+    def get_conversation_messages(self, session_id: str) -> list:
+        return []
+
+    def reset_thread(self, session_id: str) -> None:
+        self.soltar.wait(timeout=5)  # como si esa sesion vencida estuviera a medio turno
+
+
+reloj = Reloj()
+lento_chat = ChatPrueba(REGISTRO, Lector(), lambda s: "", ttl_segundos=60, reloj=reloj)
+lento_chat.runner = RunnerLento()
+lento_chat.responder("a", "hola", borradores=None)
+reloj.ahora = 61
+limpiando = threading.Thread(target=lambda: lento_chat.responder("b", "hola", borradores=None))
+limpiando.start()
+otra = threading.Thread(target=lambda: lento_chat.responder("c", "hola", borradores=None))
+otra.start()
+otra.join(timeout=1)
+bloqueada = otra.is_alive()
+lento_chat.runner.soltar.set()
+limpiando.join(timeout=5)
+otra.join(timeout=5)
+assert not bloqueada, "la sesion c no debe esperar a que se borre la vencida"
+print("OK: borrar sesiones vencidas no bloquea a las demas")
+
+# Caso 11 (verificador m5 y m6): BD caida en el chat -> 503; reiniciar limpia y valida el id
+import psycopg  # noqa: E402
+
+
+def _bd_caida(borradores):
+    raise psycopg.OperationalError("connection refused")
+
+
+chat_bd, _ = _chat([AIMessage(content="no llega")])
+chat_bd._leer = _bd_caida
+_cuerpo(
+    _cliente(chat_bd).post("/panel/config/chat", json=MINIMO, headers=AUTH),
+    503,
+    "BD_NO_DISPONIBLE",
+)
+chat, _ = _chat([AIMessage(content="Hola")])
+c = _cliente(chat)
+c.post("/panel/config/chat", json={"session_id": "a", "mensaje": "Hola"}, headers=AUTH)
+assert c.post("/panel/config/chat/%20a%20/reiniciar", headers=AUTH).json() == {"ok": True}
+assert chat.runner.get_conversation_messages(f"{PREFIJO_SESION}a") == [], "' a ' es 'a'"
+_cuerpo(c.post("/panel/config/chat/%20%20/reiniciar", headers=AUTH), 422, "PETICION_INVALIDA")
+_cuerpo(c.post(f"/panel/config/chat/{'x' * 101}/reiniciar", headers=AUTH), 422, "PETICION_INVALIDA")
+print("OK: BD caida en el chat -> 503; reiniciar normaliza y valida el session_id")

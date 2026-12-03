@@ -269,6 +269,8 @@ otra persona; `revisiones` en la respuesta dice exactamente que se aplico.
 - El agente usa la sesion `panel:<session_id>`, con checkpointer en memoria: nunca
   comparte hilo ni checkpoint con un lead real.
 - Sin senales ni handoff (solo corren en el canal real).
+- Si la BD no responde al leer la config del turno: 503 `BD_NO_DISPONIBLE`, igual que el
+  resto de la API.
 - **Tools con efecto en dry-run**: la tool lo DECLARA en su definicion (registro de core)
   y core la envuelve: en sesiones `panel:` no ejecuta el efecto, regresa un resultado
   simulado y aparece en `herramientas_simuladas`. No se resuelve con texto en el prompt.
@@ -304,7 +306,7 @@ Borra esa conversacion de prueba. Responde `{"ok": true}`.
 ```python
 from core.configuracion.api import conectar_postgres, create_config_router
 from core.configuracion.cargador import con_cache, con_config, desde_postgres, por_defecto
-from core.configuracion.chat import ChatPrueba, con_efecto, simular_efectos
+from core.configuracion.chat import ChatPrueba, con_efecto
 from core.configuracion.secciones import RegistroSecciones
 
 REGISTRO = RegistroSecciones()
@@ -319,14 +321,16 @@ agente = build_agent(llm, TOOLS, PROMPT, context_provider=con_config(leer, como_
 chat = ChatPrueba(REGISTRO, lambda b: desde_postgres(url, REGISTRO, b)(), como_prompt,
                   max_sesiones=settings.panel_chat_max_sesiones,
                   ttl_segundos=settings.panel_chat_ttl_minutos * 60)
-chat.runner = AgentRunner(build_agent(llm, simular_efectos(TOOLS), PROMPT,
-                                      checkpointer=InMemorySaver(),
-                                      context_provider=chat.proveedor))
+chat.armar(llm, TOOLS, PROMPT)  # aplica simular_efectos, proveedor y memoria propia
 
 app.include_router(create_config_router(conectar_postgres, REGISTRO, como_prompt, chat=chat))
 ```
 
 Tablas: migracion 101 de `scripts/setup_app_db.py` (los numeros 100+ son de core).
+
+Limites del guard: `chat.armar` impide olvidar la simulacion, pero una tool que nunca
+declaro `con_efecto` corre de verdad en el chat de prueba. Declararlo es parte de escribir
+la tool. `con_efecto` va en la definicion: se lee al armar el agente.
 
 ## Fuera de este contrato
 
