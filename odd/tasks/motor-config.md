@@ -1,0 +1,32 @@
+# motor-config
+
+Objetivo: implementar en `core/configuracion/` el motor de config descrito en `docs/contrato-panel-config.md` (PR #12). Rama: `feat/motor-config-impl`, apilada sobre `feat/motor-config`. Delivery: ask-on-risk; push y PR los decide Miguel. Reparto: Claude escribe los tests (RED a la vista), Miguel implementa el codigo de produccion. Tests: scripts planos con assert (`.venv/bin/python -m tests.test_X`); los de BD usan Postgres temporal.
+
+## Specs
+
+- S1. El contrato es `docs/contrato-panel-config.md`; cualquier diferencia se corrige primero en el contrato.
+- S2. Registro de secciones: el fork registra `{nombre: modelo Pydantic}` con titulo y default; cada modelo lleva su `esquema` propio; nombre desconocido -> `SECCION_DESCONOCIDA`. `core/` nunca importa de `app/`.
+- S3. Huella: SHA-256 de la forma canonica (claves ordenadas, sin espacios), por seccion y por snapshot.
+- S4. Regla de cifras: `TextoComportamiento` rechaza montos de dinero (`$350`, `350 pesos`, `MXN 1,200`); es la unica regla de contenido validada.
+- S5. Almacen: borrador por seccion con `revision` y `huella_base`; version global snapshot; publicar/revertir serializados con lock; `descartar`, `rebase`; default + `sin_publicar`; `VERSION_INCOMPATIBLE` al revertir; autoria; importar historial.
+- S6. El bot lee la ultima version (cache 30 s, ultima buena si la BD falla) via `context_provider`; el chat de prueba lee version + borradores elegidos.
+- S7. API `/panel/config` segun el contrato, Bearer `PANEL_API_KEY` fail-closed, errores `{codigo, mensaje}`.
+- S8. Chat de prueba: sesiones `panel:`, checkpointer en memoria, tools con efecto declaradas y simuladas, `PANEL_CHAT_ENABLED`, `PANEL_CHAT_MAX_SESIONES`, `PANEL_CHAT_TTL_MINUTOS`.
+
+## Tasks
+
+| ID | Specs | Ruta | Estado |
+|---|---|---|---|
+| T1 | S2, S3, S4 | inline: `core/configuracion/secciones.py` | hecho: 9/9, bateria 24/24, ruff y mypy limpios en lo nuevo |
+| T2 | S5 | inline: migracion + `core/configuracion/almacen.py` | pendiente |
+| T3 | S6 | inline: cargador con cache + contexto | pendiente |
+| T4 | S7 | inline: router FastAPI | pendiente |
+| T5 | S8 | inline: chat de prueba + registro de tools con efecto | pendiente |
+
+Rutas inline: Miguel teclea cada unidad; no hay razon para delegar escritores. Risk: item 3 (contrato que consumen los forks) -> verificador independiente antes de pedir merge.
+
+## Log
+
+- L1 (2026-12-02): Miguel: "si continuemos de nuestro lado como tal" (despues de abrir el PR #12 del contrato; el modulo B de LayoutSystem va despues de este motor, en serie). Sobre quien implementa: "Yo implemento".
+- L2 (2026-12-02): T1 RED: `tests/test_config_secciones.py`.
+- L3 (2026-12-02): Miguel: "siempreme pasa el codigo, se que escribes mas rapido que yo, pero me gusta leer lo que vas a implementar" y despues "na escribelo y ya despues lee el archivo de todo lo que escribiste, como revisor". T1 GREEN con codigo de Claude (validado antes en copia); Miguel revisa el archivo. 9/9, bateria 24/24, ruff limpio, mypy sin errores nuevos (8 previos en core). Risk: none (modulo nuevo, nadie lo importa aun).
