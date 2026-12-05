@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import ClassVar
 
 import psycopg
+from pydantic import model_validator
 
 from core.configuracion import almacen
 from core.configuracion.almacen import Autor, ConfigRechazada, VersionImportada
@@ -17,6 +18,7 @@ from core.configuracion.secciones import (
     RegistroSecciones,
     SeccionBase,
     TextoComportamiento,
+    es_publicacion,
     huella,
 )
 from tests._pg_temporal import conectar, schema_temporal, url_o_skip
@@ -407,3 +409,53 @@ print("OK: tipos no JSON (uuid) se guardan en forma JSON")
 with _almacen() as conn:
     _rechazo(almacen.NO_ENCONTRADA, lambda: almacen.revertir(conn, R, 1, version_base=0))
 print("OK: revertir en un almacen vacio -> NO_ENCONTRADA")
+
+# Caso 16: el contexto de publicacion exige al publicar lo que el borrador acepta vacio
+class Ficha(SeccionBase):
+    quienes_somos: str = ""
+
+    @model_validator(mode="after")
+    def _exigir_al_publicar(self, info):
+        if es_publicacion(info) and not self.quienes_somos:
+            raise ValueError("quienes_somos es obligatorio para publicar")
+        return self
+
+
+RP = RegistroSecciones()
+RP.registrar("ficha", Ficha, titulo="Ficha", default={"esquema": 1})
+CON = {"esquema": 1, "quienes_somos": "Somos un salon."}
+SIN = {"esquema": 1, "quienes_somos": ""}
+with _almacen() as conn:
+    # lo viejo: una version publicada sin el campo (v1), como lo migrado
+    almacen.importar_historial(
+        conn,
+        [
+            VersionImportada(
+                numero=1,
+                secciones={"ficha": SIN},
+                publicada_en=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        ],
+    )
+    s = almacen.guardar_borrador(conn, RP, "ficha", {"esquema": 1, "quienes_somos": " "}, 0)  # (a)
+    assert s.contenido["quienes_somos"] == ""
+    historial = almacen.historial(conn)
+    # (b) publicar sin el campo: rechaza y no toca versiones ni borrador
+    exc = _rechazo(
+        almacen.CONTENIDO_INVALIDO, lambda: almacen.publicar(conn, RP, "ficha", s.revision)
+    )
+    assert exc.seccion == "ficha" and "quienes_somos" in str(exc)
+    assert almacen.historial(conn) == historial
+    despues = almacen.ver_seccion(conn, RP, "ficha")
+    assert (despues.contenido, despues.revision) == (s.contenido, s.revision)
+    # (c) con el campo se publica
+    s = almacen.guardar_borrador(conn, RP, "ficha", CON, s.revision)
+    v2 = almacen.publicar(conn, RP, "ficha", s.revision)
+    assert v2.numero == 2 and v2.secciones["ficha"] == CON
+    # (d) revertir a la version sin el campo sigue funcionando
+    v3 = almacen.revertir(conn, RP, 1, version_base=2)
+    assert v3.numero == 3 and v3.secciones["ficha"] == SIN
+    # (e) leer una version sin el campo no es publicar
+    assert almacen.cargar_version(conn, RP, 1).secciones["ficha"].quienes_somos == ""
+    assert almacen.cargar(conn, RP).secciones["ficha"].quienes_somos == ""
+print("OK: el contexto de publicacion exige campos solo al publicar")

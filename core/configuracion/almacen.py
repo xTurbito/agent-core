@@ -9,7 +9,7 @@ Contrato: docs/contrato-panel-config.md. Reglas que este modulo garantiza:
   ANTES de leer la ultima: nunca dos N+1 iguales, nunca un snapshot que pierda otra seccion.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from core.configuracion.secciones import (
+    CONTEXTO_PUBLICAR,
     DefinicionSeccion,
     RegistroSecciones,
     SeccionBase,
@@ -376,7 +377,10 @@ def publicar(
             contenido = publicado if publicado is not None else definicion.default
 
         # Se vuelve a validar: el esquema pudo cambiar desde que se guardo el borrador.
-        limpio = _validar(definicion, contenido, CONTENIDO_INVALIDO).model_dump(mode="json")
+        # Con el contexto, una seccion puede exigir al publicar lo que acepta vacio en borrador.
+        limpio = _validar(
+            definicion, contenido, CONTENIDO_INVALIDO, contexto=CONTEXTO_PUBLICAR
+        ).model_dump(mode="json")
         if publicado is not None and huella(limpio) == huella(publicado):
             raise ConfigRechazada("No hay cambios para publicar.", SIN_CAMBIOS, nombre)
 
@@ -474,9 +478,14 @@ def _definicion(registro: RegistroSecciones, nombre: str) -> DefinicionSeccion:
         raise ConfigRechazada(str(exc), SECCION_DESCONOCIDA, nombre) from None
 
 
-def _validar(definicion: DefinicionSeccion, contenido: Any, codigo: str) -> SeccionBase:
+def _validar(
+    definicion: DefinicionSeccion,
+    contenido: Any,
+    codigo: str,
+    contexto: Mapping[str, Any] | None = None,
+) -> SeccionBase:
     try:
-        return definicion.modelo.model_validate(contenido)
+        return definicion.modelo.model_validate(contenido, context=contexto)
     except ValidationError as exc:
         # Para la persona: campo y problema. Sin str(exc): trae el valor recibido, el nombre
         # de la clase interna y la version de Pydantic.

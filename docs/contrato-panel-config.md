@@ -290,6 +290,11 @@ Borra esa conversacion de prueba. Responde `{"ok": true}`.
   libre usan el tipo `TextoComportamiento` de core, que rechaza montos de dinero
   (`$350`, `350 pesos`, `MXN 1,200`). Los montos van en la capa C. Ejemplo de rechazo:
   `"mensaje": "El campo politicas.anticipo no puede llevar montos ($350): van en el catalogo."`
+- **Contexto de publicacion**: al publicar, el motor valida con `CONTEXTO_PUBLICAR`
+  (`{"publicar": True}`); guardar borrador, leer, cargar versiones y revertir validan sin el.
+  Una seccion exige campos solo al publicar con `es_publicacion(info)` (de
+  `core.configuracion.secciones`) en un `model_validator(mode="after")`; asi el borrador y
+  el historial aceptan el campo vacio y publicar responde 422 `CONTENIDO_INVALIDO`.
 - La regla de "no nombrar cosas del catalogo" NO se valida: es guia en la vista previa.
 
 ## Reintentos del proxy
