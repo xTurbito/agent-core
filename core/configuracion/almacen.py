@@ -9,7 +9,7 @@ Contrato: docs/contrato-panel-config.md. Reglas que este modulo garantiza:
   ANTES de leer la ultima: nunca dos N+1 iguales, nunca un snapshot que pierda otra seccion.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from core.configuracion.secciones import (
+    CONTEXTO_PUBLICAR,
     DefinicionSeccion,
     RegistroSecciones,
     SeccionBase,
@@ -376,7 +377,10 @@ def publicar(
             contenido = publicado if publicado is not None else definicion.default
 
         # Se vuelve a validar: el esquema pudo cambiar desde que se guardo el borrador.
-        limpio = _validar(definicion, contenido, CONTENIDO_INVALIDO).model_dump(mode="json")
+        # Con el contexto, una seccion puede exigir al publicar lo que acepta vacio en borrador.
+        limpio = _validar(
+            definicion, contenido, CONTENIDO_INVALIDO, contexto=CONTEXTO_PUBLICAR
+        ).model_dump(mode="json")
         if publicado is not None and huella(limpio) == huella(publicado):
             raise ConfigRechazada("No hay cambios para publicar.", SIN_CAMBIOS, nombre)
 
@@ -474,9 +478,14 @@ def _definicion(registro: RegistroSecciones, nombre: str) -> DefinicionSeccion:
         raise ConfigRechazada(str(exc), SECCION_DESCONOCIDA, nombre) from None
 
 
-def _validar(definicion: DefinicionSeccion, contenido: Any, codigo: str) -> SeccionBase:
+def _validar(
+    definicion: DefinicionSeccion,
+    contenido: Any,
+    codigo: str,
+    contexto: Mapping[str, Any] | None = None,
+) -> SeccionBase:
     try:
-        return definicion.modelo.model_validate(contenido)
+        return definicion.modelo.model_validate(contenido, context=contexto)
     except ValidationError as exc:
         # Para la persona: campo y problema. Sin str(exc): trae el valor recibido, el nombre
         # de la clase interna y la version de Pydantic.
@@ -585,19 +594,37 @@ def _cambiadas(antes: dict[str, Any], despues: dict[str, Any]) -> list[str]:
     )
 
 
+def _para_mostrar(definicion: DefinicionSeccion, contenido: dict[str, Any]) -> dict[str, Any]:
+    """El contenido como lo lee el bot: pasado por el modelo de la seccion.
+
+    Un fork puede migrar al leer un esquema viejo (por ejemplo con un model_validator en
+    modo "before"); asi el panel edita lo mismo que usa el bot. Si no valida, se devuelve
+    crudo para que la persona vea y corrija lo que hay guardado.
+    """
+    try:
+        return definicion.modelo.model_validate(contenido).model_dump(mode="json")
+    except ValidationError:
+        return contenido
+
+
 def _estado(
     definicion: DefinicionSeccion, fila: _FilaBorrador, ultima: Version | None
 ) -> EstadoSeccion:
     publicado = ultima.secciones.get(definicion.nombre) if ultima else None
     vigente = publicado if publicado is not None else definicion.default
-    hay_borrador = fila.contenido is not None
+    borrador = fila.contenido
+    contenido = _para_mostrar(definicion, borrador if borrador is not None else vigente)
     return EstadoSeccion(
         nombre=definicion.nombre,
-        contenido=fila.contenido if fila.contenido is not None else vigente,
+        contenido=contenido,
         revision=fila.revision,
         huella_base=fila.huella_base,
-        cambios_sin_publicar=hay_borrador and huella(fila.contenido) != huella(vigente),
-        base_desactualizada=hay_borrador and fila.huella_base != _huella_o_none(publicado),
+        # Migrado contra migrado: un borrador viejo sin tocar no figura como "cambio".
+        cambios_sin_publicar=borrador is not None
+        and huella(contenido) != huella(_para_mostrar(definicion, vigente)),
+        # Esto sigue sobre lo crudo: publicar compara huellas guardadas, no migradas.
+        base_desactualizada=borrador is not None
+        and fila.huella_base != _huella_o_none(publicado),
         sin_publicar=publicado is None,
         guardado_por=fila.guardado_por,
         guardado_en=fila.guardado_en,

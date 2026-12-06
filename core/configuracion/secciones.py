@@ -9,9 +9,10 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Annotated, Any, ClassVar, Self
+from types import MappingProxyType
+from typing import Annotated, Any, ClassVar, Final, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationInfo, model_validator
 
 # Un monto de dinero: "$350", "350 pesos", "1,200 MXN", "MXN 1,200", "20 dolares".
 # Cifras que no son dinero ("3 dias", "a las 10:30") pasan.
@@ -36,6 +37,17 @@ def _sin_montos(texto: str) -> str:
 
 # Tipo para los campos de texto libre que describen comportamiento.
 TextoComportamiento = Annotated[str, AfterValidator(_sin_montos)]
+
+
+# Contexto que el motor pasa al validar una publicacion. Una seccion lo lee en un
+# model_validator(mode="after") con info.context para exigir campos solo al publicar.
+# Solo lectura: nadie puede mutar el diccionario compartido.
+CONTEXTO_PUBLICAR: Final = MappingProxyType({"publicar": True})
+
+
+def es_publicacion(info: ValidationInfo) -> bool:
+    """True si esta validacion es la de publicar (no la de guardar borrador ni leer)."""
+    return bool(info.context and info.context.get("publicar"))
 
 
 class SeccionBase(BaseModel):
