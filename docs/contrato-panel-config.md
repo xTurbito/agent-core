@@ -295,6 +295,11 @@ Borra esa conversacion de prueba. Responde `{"ok": true}`.
   Una seccion exige campos solo al publicar con `es_publicacion(info)` (de
   `core.configuracion.secciones`) en un `model_validator(mode="after")`; asi el borrador y
   el historial aceptan el campo vacio y publicar responde 422 `CONTENIDO_INVALIDO`.
+- **Contenido como lo lee el bot**: GET borrador y GET seccion devuelven el contenido pasado
+  por el modelo de la seccion, asi la migracion al leer de un fork (esquema viejo -> actual)
+  aplica y el panel ve lo mismo que el bot. Si no valida, se devuelve crudo. `huella_base` y
+  `base_desactualizada` siguen sobre las huellas guardadas (crudas); `cambios_sin_publicar`
+  compara migrado contra migrado.
 - La regla de "no nombrar cosas del catalogo" NO se valida: es guia en la vista previa.
 
 ## Reintentos del proxy

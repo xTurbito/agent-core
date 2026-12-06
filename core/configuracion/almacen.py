@@ -594,19 +594,37 @@ def _cambiadas(antes: dict[str, Any], despues: dict[str, Any]) -> list[str]:
     )
 
 
+def _para_mostrar(definicion: DefinicionSeccion, contenido: dict[str, Any]) -> dict[str, Any]:
+    """El contenido como lo lee el bot: pasado por el modelo de la seccion.
+
+    Un fork puede migrar al leer un esquema viejo (por ejemplo con un model_validator en
+    modo "before"); asi el panel edita lo mismo que usa el bot. Si no valida, se devuelve
+    crudo para que la persona vea y corrija lo que hay guardado.
+    """
+    try:
+        return definicion.modelo.model_validate(contenido).model_dump(mode="json")
+    except ValidationError:
+        return contenido
+
+
 def _estado(
     definicion: DefinicionSeccion, fila: _FilaBorrador, ultima: Version | None
 ) -> EstadoSeccion:
     publicado = ultima.secciones.get(definicion.nombre) if ultima else None
     vigente = publicado if publicado is not None else definicion.default
-    hay_borrador = fila.contenido is not None
+    borrador = fila.contenido
+    contenido = _para_mostrar(definicion, borrador if borrador is not None else vigente)
     return EstadoSeccion(
         nombre=definicion.nombre,
-        contenido=fila.contenido if fila.contenido is not None else vigente,
+        contenido=contenido,
         revision=fila.revision,
         huella_base=fila.huella_base,
-        cambios_sin_publicar=hay_borrador and huella(fila.contenido) != huella(vigente),
-        base_desactualizada=hay_borrador and fila.huella_base != _huella_o_none(publicado),
+        # Migrado contra migrado: un borrador viejo sin tocar no figura como "cambio".
+        cambios_sin_publicar=borrador is not None
+        and huella(contenido) != huella(_para_mostrar(definicion, vigente)),
+        # Esto sigue sobre lo crudo: publicar compara huellas guardadas, no migradas.
+        base_desactualizada=borrador is not None
+        and fila.huella_base != _huella_o_none(publicado),
         sin_publicar=publicado is None,
         guardado_por=fila.guardado_por,
         guardado_en=fila.guardado_en,

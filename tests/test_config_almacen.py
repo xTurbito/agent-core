@@ -459,3 +459,87 @@ with _almacen() as conn:
     assert almacen.cargar_version(conn, RP, 1).secciones["ficha"].quienes_somos == ""
     assert almacen.cargar(conn, RP).secciones["ficha"].quienes_somos == ""
 print("OK: el contexto de publicacion exige campos solo al publicar")
+
+
+# Caso: el panel lee el contenido como lo lee el bot (migrado al leer), sin tocar lo guardado
+class PoliticasMigra(SeccionBase):
+    ESQUEMA: ClassVar[int] = 2
+    anticipo: TextoComportamiento
+    cancelacion: TextoComportamiento
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrar(cls, datos):
+        # Como el fork: el esquema 1 no traia cancelacion.
+        if isinstance(datos, dict) and datos.get("esquema") == 1:
+            return {**datos, "esquema": 2, "cancelacion": "Avisa."}
+        return datos
+
+
+RM = RegistroSecciones()
+RM.registrar("identidad", Identidad, titulo="Identidad", default=DEFAULT_IDENTIDAD)
+RM.registrar(
+    "politicas",
+    PoliticasMigra,
+    titulo="Politicas",
+    default={"esquema": 2, "anticipo": "Sin anticipo.", "cancelacion": "Avisa."},
+)
+
+
+def _migrado(texto: str) -> dict:
+    return {"esquema": 2, "anticipo": texto, "cancelacion": "Avisa."}
+
+
+def _crudo(conn) -> tuple:
+    return (
+        conn.execute(
+            "SELECT numero, secciones, huella FROM agent_motor_config_versiones ORDER BY numero"
+        ).fetchall(),
+        conn.execute(
+            "SELECT seccion, contenido, revision, huella_base FROM agent_motor_config_borradores"
+            " ORDER BY seccion"
+        ).fetchall(),
+    )
+
+
+with _almacen() as conn:
+    INVALIDA = {"esquema": 1, "nombre_asistente": "Sin saludo"}
+    almacen.importar_historial(
+        conn,
+        [
+            VersionImportada(
+                numero=1,
+                secciones={"identidad": INVALIDA, "politicas": _politicas("A")},
+                publicada_en=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        ],
+    )
+    # Borrador viejo escrito con el esquema 1 (camino publico), igual a lo publicado
+    rev = almacen.ver_seccion(conn, R, "politicas").revision
+    almacen.guardar_borrador(conn, R, "politicas", _politicas("A"), rev)
+    antes = _crudo(conn)
+
+    s = almacen.ver_seccion(conn, RM, "politicas")
+    assert s.contenido == _migrado("A")  # 1: migrado
+    assert almacen.ver_borrador(conn, RM).secciones["politicas"].contenido == _migrado("A")
+    assert not s.cambios_sin_publicar  # 2: migrado contra migrado
+    assert not s.base_desactualizada  # 3: huellas crudas
+    # 4: lo que no valida sale crudo
+    assert almacen.ver_seccion(conn, RM, "identidad").contenido == INVALIDA
+    assert _crudo(conn) == antes  # 1: leer no escribe
+
+    # 2: un borrador que si difiere
+    s = almacen.guardar_borrador(conn, R, "politicas", _politicas("B"), s.revision)
+    s = almacen.ver_seccion(conn, RM, "politicas")
+    assert s.contenido == _migrado("B") and s.cambios_sin_publicar and not s.base_desactualizada
+
+    # 3: borrador nuevo con el esquema actual sobre lo publicado, y publicar sin falso rechazo
+    s = almacen.descartar(conn, RM, "politicas", s.revision)
+    s = almacen.guardar_borrador(conn, RM, "politicas", _migrado("C"), s.revision)
+    assert s.contenido == _migrado("C") and s.cambios_sin_publicar and not s.base_desactualizada
+    v = almacen.publicar(conn, RM, "politicas", s.revision)
+    assert v.numero == 2 and v.secciones["politicas"] == _migrado("C")
+    # 5: seccion ya en el esquema actual: sin cambios en lo que devuelve
+    assert almacen.ver_seccion(conn, RM, "politicas").contenido == _migrado("C")
+    assert almacen.ver_seccion(conn, RM, "politicas").cambios_sin_publicar is False
+print("OK: el panel lee el contenido migrado como el bot y lo guardado no se toca")
